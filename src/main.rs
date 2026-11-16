@@ -130,8 +130,24 @@ fn rows(spec: &str) -> Vec<usize> {
         .collect()
 }
 
+const AYUDA: &str = "\
+uso: jale [-show drun|window|run] [-dmenu] [-p prompt] [-config archivo.rasi]
+          [-theme-str …] [-mesg …] [-l N] [-kb-custom-N …] [-dump-fonts]
+     el lanzador de discada, con las opciones de rofi; otra vez `jale` lo cierra
+";
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // como rofi: -h/-help y -v/-version contestan sin abrir nada (las demás
+    // opciones de rofi se siguen aceptando tal cual)
+    if args.iter().any(|a| matches!(a.as_str(), "-h" | "-help" | "--help")) {
+        print!("{AYUDA}");
+        return;
+    }
+    if args.iter().any(|a| matches!(a.as_str(), "-v" | "-version" | "--version")) {
+        println!("jale {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let dmenu = args.iter().any(|a| a == "-dmenu");
     let show_windows = args.windows(2).any(|w| w[0] == "-show" && w[1] == "window");
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
