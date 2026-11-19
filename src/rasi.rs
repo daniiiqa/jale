@@ -104,15 +104,20 @@ impl Theme {
         v
     }
 
+    /// `seen` es la cadena de imports en curso (para no ciclarse), no todo lo
+    /// que ya se leyó: un archivo puede volver a cargarse después. Si no, un
+    /// `@import "x"` seguido de `@theme "x"` (minimal) borraba los colores y no
+    /// los volvía a leer, y el fondo quedaba transparente.
     fn include(&mut self, file: &Path, seen: &mut Vec<PathBuf>) {
         let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
         if seen.contains(&file) {
             return;
         }
-        seen.push(file.clone());
         let Ok(src) = std::fs::read_to_string(&file) else { return };
+        seen.push(file.clone());
         let base = file.parent().map(Path::to_path_buf).unwrap_or_else(home);
         self.parse(&src, &base, seen);
+        seen.pop();
     }
 
     fn parse(&mut self, src: &str, base: &Path, seen: &mut Vec<PathBuf>) {
