@@ -13,7 +13,8 @@
 use crate::fuzzy;
 use crate::rasi;
 use crate::thumbs;
-use crate::view::{Laid, State, View};
+use crate::tui::Pinta;
+use crate::view::{Laid, State};
 use crate::{Item, Opts, Outcome};
 use smithay_client_toolkit::reexports::calloop::channel;
 use smithay_client_toolkit::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -76,7 +77,7 @@ struct App {
     /// el orden sin búsqueda (lo más usado primero), por renglón
     order: Vec<f64>,
     opts: Opts,
-    view: View,
+    view: Pinta,
     mon_w: f32,
     query: String,
     /// los renglones que pasan el filtro, ya ordenados
@@ -307,9 +308,9 @@ pub fn run(items: Vec<Item>, order: Vec<f64>, opts: Opts) -> Result<Outcome, Str
     let handle = event_loop.handle();
     WaylandSource::new(conn.clone(), queue).insert(handle.clone()).map_err(|e| e.to_string())?;
     let selected = opts.selected;
-    let view = View::new(&opts.config, opts.theme_str.as_deref(), opts.mode.is_some());
-    let hover_select = view.theme.config("hover-select").is_none_or(|v| rasi::boolean(&v));
-    let blink = view.theme.get(&["window", "mainbox", "inputbar", "entry"], None, "blink").is_some_and(|v| rasi::boolean(&v));
+    let view = Pinta::new(&opts.config, opts.theme_str.as_deref(), opts.mode.is_some());
+    let hover_select = view.theme().config("hover-select").is_none_or(|v| rasi::boolean(&v));
+    let blink = !view.tui() && view.theme().get(&["window", "mainbox", "inputbar", "entry"], None, "blink").is_some_and(|v| rasi::boolean(&v));
 
     let mut app = App {
         registry: RegistryState::new(&globals),

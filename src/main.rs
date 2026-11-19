@@ -10,7 +10,10 @@
 //!               [-kb-custom-N "Control-Delete"] [-a filas] [-u filas]
 //!               [-config archivo.rasi]
 //!
-//! Se ve con el theme del look, en el formato de rofi (.rasi): ~/.config/jale/
+//! Se ve como TUI, con el estilo del look (tui.rs: celdas que pinta disco,
+//! como rola o machaca); del .rasi solo toma la forma de cada menú (ancho,
+//! renglones, columnas, íconos). Con JALE_ESTILO=rasi, como antes:
+//! con el theme del look en el formato de rofi (.rasi): ~/.config/jale/
 //! config.rasi (menu.rasi en -dmenu), o el -config que pase cada script, con
 //! sus @import y el -theme-str que traiga. LookBuild copia el de cada look
 //! (hypr/looks/<look>/jale/theme.rasi) y wallust escribe sus colores.
@@ -26,6 +29,7 @@ mod fuzzy;
 mod rasi;
 mod text;
 mod thumbs;
+mod tui;
 mod ui;
 mod view;
 mod windows;
