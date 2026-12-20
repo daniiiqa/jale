@@ -11,6 +11,7 @@
 //! el menú: abre al instante y se van llenando.
 
 use crate::fuzzy;
+use crate::help::Help;
 use crate::rasi;
 use crate::thumbs;
 use crate::tui::Pinta;
@@ -32,7 +33,7 @@ use smithay_client_toolkit::{
     seat::{
         Capability, SeatHandler, SeatState,
         keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers},
-        pointer::{CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer},
+        pointer::{AxisScroll, CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer},
     },
     shell::{
         WaylandSurface,
@@ -44,6 +45,7 @@ use std::time::Duration;
 use tiny_skia::Pixmap;
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 /// El parpadeo del cursor (si el theme dice `blink: true`).
 const BLINK: Duration = Duration::from_millis(530);
 
@@ -61,6 +63,8 @@ struct App {
     scale: i32,
     /// el tamaño pedido a la superficie (px lógicos)
     size: (u32, u32),
+    /// dónde sale (lo dice la forma de uso: centro, arriba, abajo, cursor)
+    donde: crate::donde::Donde,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     /// con su cursor: sin uno, Hyprland no pinta ninguno sobre jale
     pointer: Option<ThemedPointer>,
@@ -71,8 +75,12 @@ struct App {
     /// dónde entró el puntero: hasta que se mueva de ahí no elige nada (si
     /// jale abre bajo el mouse, la selección no debe brincar sola)
     pointer_at: Option<(f64, f64)>,
+    /// el renglón (en pantalla) donde estaba el ratón
+    hover: Option<usize>,
+    rueda: f64,
     hover_select: bool,
 
+    help: Help,
     items: Vec<Item>,
     /// el orden sin búsqueda (lo más usado primero), por renglón
     order: Vec<f64>,
@@ -96,7 +104,7 @@ struct App {
 impl App {
     /// Medir (sin `pix`) o dibujar el menú como está ahora.
     fn layout(&mut self, pix: Option<&mut Pixmap>, s: f32) -> Laid {
-        let App { view, items, matches, sel, top, query, opts, cursor_on, mon_w, .. } = self;
+        let App { view, help, items, matches, sel, top, query, opts, cursor_on, mon_w, .. } = self;
         let st = State {
             items,
             matches,
@@ -108,6 +116,7 @@ impl App {
             mode: opts.mode.as_deref(),
             cursor_on: *cursor_on,
             lines: opts.lines,
+            help,
         };
         view.layout(&st, *mon_w, pix, s)
     }
@@ -140,7 +149,7 @@ impl App {
             return;
         }
         let n = self.matches.len() as isize;
-        self.sel = (self.sel as isize + d).rem_euclid(n) as usize;
+        self.sel = (self.sel as isize + d).clamp(0, n - 1) as usize;
         let (row, lines) = (self.sel / self.cols(), self.laid.lines.max(1));
         if row < self.top {
             self.top = row;
@@ -180,7 +189,22 @@ impl App {
         mods_ok && key_ok
     }
 
+    /// Abrir o cerrar la ayuda: la ventana puede cambiar de tamaño. Con el
+    /// theme de rofi (JALE_ESTILO=rasi) no hay dónde dibujarla.
+    fn toggle_help(&mut self) {
+        if self.help.open {
+            self.help.open = false;
+        } else if self.view.tui() {
+            self.help.show();
+        }
+        self.refresh();
+    }
+
     fn key(&mut self, ev: KeyEvent) {
+        if self.help.open {
+            self.help.sym(ev.keysym);
+            return self.refresh();
+        }
         if let Some(&(n, _)) = self.opts.custom_keys.iter().find(|(_, combo)| self.is_combo(combo, &ev)) {
             self.outcome = Some(Outcome::Key(n, self.matches.get(self.sel).copied()));
             return;
@@ -188,6 +212,7 @@ impl App {
         self.cursor_on = true;
         let (cols, page) = (self.cols() as isize, (self.laid.lines.max(1) * self.cols()) as isize);
         match ev.keysym {
+            Keysym::F1 => self.toggle_help(),
             Keysym::Escape => self.outcome = Some(Outcome::Cancel),
             Keysym::Return | Keysym::KP_Enter => self.accept(self.shift),
             Keysym::Up => self.move_sel(-cols),
@@ -198,6 +223,8 @@ impl App {
             Keysym::Tab => self.move_sel(1),
             Keysym::k | Keysym::p if self.ctrl => self.move_sel(-cols),
             Keysym::j | Keysym::n if self.ctrl => self.move_sel(cols),
+            Keysym::Home => self.move_sel(-(self.matches.len() as isize)),
+            Keysym::End => self.move_sel(self.matches.len() as isize),
             Keysym::Page_Up => self.move_sel(-page),
             Keysym::Page_Down => self.move_sel(page),
             Keysym::u if self.ctrl => {
@@ -246,6 +273,7 @@ impl App {
             self.size = size;
             if let Some(layer) = &self.layer {
                 layer.set_size(size.0, size.1);
+                crate::donde::pon(layer, self.donde, size);
                 layer.commit();
             }
             self.configured = false;
@@ -325,6 +353,7 @@ pub fn run(items: Vec<Item>, order: Vec<f64>, opts: Opts) -> Result<Outcome, Str
         configured: false,
         scale: 1,
         size: (0, 0),
+        donde: crate::donde::leer(),
         keyboard: None,
         pointer: None,
         ctrl: false,
@@ -332,7 +361,10 @@ pub fn run(items: Vec<Item>, order: Vec<f64>, opts: Opts) -> Result<Outcome, Str
         alt: false,
         logo: false,
         pointer_at: None,
+        hover: None,
+        rueda: 0.0,
         hover_select,
+        help: Help::default(),
         items,
         order,
         opts,
@@ -476,6 +508,31 @@ impl KeyboardHandler for App {
     }
 }
 
+/// Un renglón de trackpad, en lo que Wayland le llama distancia (un diente de
+/// la rueda es 15).
+const RENGLON: f64 = 15.0;
+
+/// Los renglones que avanza la rueda o el trackpad; lo que no completa uno se
+/// junta en `resto` para el siguiente.
+fn pasos(resto: &mut f64, v: &AxisScroll) -> i32 {
+    // la rueda llega en ciento veinteavos de diente (`discrete` ya no se manda)
+    let d = if v.value120 != 0 {
+        v.value120 as f64 / 120.0
+    } else if v.discrete != 0 {
+        v.discrete as f64
+    } else {
+        v.absolute / RENGLON
+    };
+    // al cambiar de dirección no se arrastra lo de antes
+    if *resto * d < 0.0 {
+        *resto = 0.0;
+    }
+    *resto += d;
+    let n = resto.trunc();
+    *resto -= n;
+    n as i32
+}
+
 impl PointerHandler for App {
     fn pointer_frame(&mut self, conn: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
         for e in events {
@@ -491,14 +548,27 @@ impl PointerHandler for App {
                         continue;
                     }
                     self.pointer_at = None;
+                    // solo al cambiar de renglón: que un temblor del ratón no le
+                    // gane a la rueda ni a las teclas
+                    let r = self.hit(e.position.0, e.position.1);
+                    let en = r.map(|r| r.saturating_sub(self.top * self.cols()));
+                    if en == self.hover {
+                        continue;
+                    }
+                    self.hover = en;
                     if self.hover_select
-                        && let Some(r) = self.hit(e.position.0, e.position.1)
+                        && let Some(r) = r
                         && r != self.sel
                     {
                         self.sel = r;
                         self.draw();
                     }
                 }
+                // con la ayuda abierta, cualquier clic la cierra
+                PointerEventKind::Press { .. } if self.help.open => self.toggle_help(),
+                PointerEventKind::Axis { .. } if self.help.open => {}
+                // el derecho regresa, como Esc
+                PointerEventKind::Press { button: BTN_RIGHT, .. } => self.outcome = Some(Outcome::Cancel),
                 PointerEventKind::Press { button: BTN_LEFT, .. } => {
                     if let Some(r) = self.hit(e.position.0, e.position.1) {
                         self.sel = r;
@@ -506,7 +576,7 @@ impl PointerHandler for App {
                     }
                 }
                 PointerEventKind::Axis { vertical, .. } => {
-                    let d = if vertical.discrete != 0 { vertical.discrete.signum() } else { vertical.absolute.signum() as i32 };
+                    let d = pasos(&mut self.rueda, &vertical);
                     if d != 0 {
                         self.move_sel(d as isize * self.cols() as isize);
                     }

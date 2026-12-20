@@ -15,6 +15,7 @@
 //! Con fotos (los wallpapers) es una cuadrícula de tarjetas con su nombre.
 
 use crate::rasi::{self, Theme};
+use crate::help;
 use crate::thumbs;
 use crate::view::{Laid, Rect, State, View};
 use disco::icon::Icons;
@@ -79,6 +80,7 @@ pub struct Tui {
     icons: Icons,
     thumbs: HashMap<String, Option<Pixmap>>,
     show_icons: bool,
+    es: bool,
     /// lo que pide el .rasi: ancho (px, o % del monitor), renglones, columnas
     ancho: (f32, bool),
     lines: usize,
@@ -88,6 +90,17 @@ pub struct Tui {
 }
 
 const W_MIN: u16 = 34;
+
+const KEYS: &[(&str, &str, &str)] = &[
+    ("escribir|type", "filtrar la lista", "filter the list"),
+    ("↑ ↓  tab", "elegir (en las fotos, también ← →)", "pick (with photos, ← → too)"),
+    ("re av pág|pgup pgdn", "lo que se ve · inicio y fin, a los extremos", "what shows · home and end, to the ends"),
+    ("enter", "abrir lo elegido (o clic)", "open what's picked (or click)"),
+    ("shift+enter", "mandar lo escrito tal cual", "send what you typed as is"),
+    ("ctrl+u", "borrar lo escrito · ctrl+w, la última palabra", "clear what you typed · ctrl+w, the last word"),
+    ("F1", "esta ayuda", "this help"),
+    ("esc", "cerrar (o clic derecho)", "close (or right click)"),
+];
 
 impl Tui {
     pub fn new(config: &Path, extra: Option<&str>, apps: bool) -> Tui {
@@ -113,6 +126,7 @@ impl Tui {
             icons: Icons::new(),
             thumbs: HashMap::new(),
             show_icons,
+            es: crate::apps::lang().is_some_and(|l| l.starts_with("es")),
             ancho,
             lines,
             columns,
@@ -152,7 +166,11 @@ impl Tui {
             lines as u16
         };
         // borde, entrada, línea, mensaje, lista, borde
-        let h = 1 + 1 + 1 + mesg.len() as u16 + alto_lista + 1 + u16::from(!self.lista);
+        let cuerpo = mesg.len() as u16 + alto_lista + u16::from(!self.lista);
+        // la ayuda va en lugar del mensaje y la lista; si no cabe, crece
+        let teclas = if st.help.open { help::rows(KEYS, self.es) } else { Vec::new() };
+        let cuerpo = cuerpo.max(help::fit(&teclas, w - 4, 40).1);
+        let h = 1 + 1 + 1 + cuerpo + 1;
         let (lw, lh) = self.painter.size(w, h);
         let mut laid = Laid { w: lw as f32, h: lh as f32, hits: Vec::new(), columns: cols, lines };
         let Some(pix) = pix else { return laid };
@@ -163,15 +181,24 @@ impl Tui {
         buf.set_style(area, Style::new().bg(t.base).fg(t.fg));
         let total = st.matches.len();
         let mut bloque = self.look.block(false);
-        if !st.prompt.is_empty() {
+        if st.help.open {
+            bloque = bloque.title(format!(" {} ", self.look.tx(if self.es { "teclas" } else { "keys" })).fg(t.accent).add_modifier(Modifier::BOLD));
+        } else if !st.prompt.is_empty() {
             bloque = bloque.title(format!(" {} ", self.look.tx(st.prompt)).fg(t.accent).add_modifier(Modifier::BOLD));
         }
-        if self.lista {
+        if self.lista && !st.help.open {
             bloque = bloque.title(ratatui::text::Line::from(format!(" {}/{} ", if total == 0 { 0 } else { st.sel + 1 }, total).fg(t.muted)).right_aligned());
         }
         if let Some(m) = st.mode {
             bloque = bloque.title_bottom(format!(" {} ", self.look.tx(m)).fg(t.muted));
         }
+        let aviso = match (st.help.open, self.es) {
+            (true, true) => "esc cerrar",
+            (true, false) => "esc close",
+            (false, true) => "F1 ayuda",
+            (false, false) => "F1 help",
+        };
+        bloque = bloque.title_bottom(ratatui::text::Line::from(format!(" {aviso} ").fg(t.muted)).right_aligned());
         bloque.render(area, &mut buf);
 
         // la entrada
@@ -195,6 +222,12 @@ impl Tui {
         linea(&mut buf, &self.look, 2);
 
         let mut y = 3;
+        if st.help.open {
+            let ink = help::Ink { key: Style::new().fg(t.primary).add_modifier(Modifier::BOLD), text: Style::new().fg(t.fg) };
+            st.help.paint(&mut buf, Cells::new(2, y, w - 4, cuerpo), &teclas, ink);
+            pintar(&mut self.painter, pix, &buf, &self.look, (cw * s, ch * s), s);
+            return laid;
+        }
         for m in &mesg {
             put(&mut buf, 2, y, &trunc(m, (w - 4) as usize), Style::new().fg(t.muted));
             y += 1;

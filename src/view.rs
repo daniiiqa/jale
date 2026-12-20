@@ -43,6 +43,8 @@ pub struct State<'a> {
     pub mode: Option<&'a str>,
     pub cursor_on: bool,
     pub lines: Option<usize>,
+    /// con F1: las teclas en vez de la lista
+    pub help: &'a crate::help::Help,
 }
 
 /// Lo que quedó después de dibujar: tamaño, dónde cayó cada renglón (px

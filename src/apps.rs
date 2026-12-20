@@ -32,7 +32,7 @@ fn dirs() -> Vec<PathBuf> {
 }
 
 /// El idioma de discada (hypr/discada.conf → LANGUAGE), para Name[es].
-fn lang() -> Option<String> {
+pub fn lang() -> Option<String> {
     let conf = std::fs::read_to_string(home().join(".config/hypr/discada.conf")).ok()?;
     conf.lines().find_map(|l| l.strip_prefix("LANGUAGE=").map(|v| v.trim().to_string()))
 }

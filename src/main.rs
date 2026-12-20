@@ -25,7 +25,9 @@
 //! Una segunda llamada cierra la que esté abierta.
 
 mod apps;
+mod donde;
 mod fuzzy;
+mod help;
 mod rasi;
 mod text;
 mod thumbs;

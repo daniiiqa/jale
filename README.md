@@ -27,7 +27,7 @@ dibuja con las fuentes del theme (cosmic-text) sobre layer-shell.
 
 Teclado: escribir filtra (búsqueda difusa), ↑↓ Tab Ctrl+J/K eligen (←→ en
 cuadrícula), Enter abre, Shift+Enter manda lo escrito, Ctrl+U y Ctrl+W
-borran, Esc cierra. Mouse: pasar elige, clic abre, la rueda baja y sube.
+borran, F1 enseña las teclas, Esc cierra. Mouse: pasar elige, clic abre, la rueda baja y sube.
 
 ```
 cargo install --git https://github.com/daniiiqa/jale --root ~/.local --locked
