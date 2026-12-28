@@ -10,6 +10,7 @@
 //! Las fotos (los wallpapers) llegan de thumbs.rs según quedan, sin detener
 //! el menú: abre al instante y se van llenando.
 
+use crate::arranque;
 use crate::fuzzy;
 use crate::help::Help;
 use crate::rasi;
@@ -25,7 +26,7 @@ use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 use smithay_client_toolkit::reexports::client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface};
 use smithay_client_toolkit::reexports::client::{Connection, QueueHandle};
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, FrameCallbackData},
     delegate_registry,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
@@ -41,7 +42,7 @@ use smithay_client_toolkit::{
     },
     shm::{Shm, ShmHandler, slot::SlotPool},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 
 const BTN_LEFT: u32 = 0x110;
@@ -99,11 +100,32 @@ struct App {
     /// llegó algo (una miniatura): volver a dibujar al terminar la vuelta
     dirty: bool,
     outcome: Option<Outcome>,
+    qh: QueueHandle<App>,
+    arranque: Arranque,
+    /// lo último que se dibujó quedó a medias: falta otro cuadro
+    a_medias: bool,
+    frame_pending: bool,
+}
+
+/// La animación de abrir (arranque.rs).
+#[derive(Clone, Copy)]
+enum Arranque {
+    /// empieza con el primer dibujo
+    Falta,
+    Desde(Instant),
+    Listo,
 }
 
 impl App {
     /// Medir (sin `pix`) o dibujar el menú como está ahora.
     fn layout(&mut self, pix: Option<&mut Pixmap>, s: f32) -> Laid {
+        let ms = match self.arranque {
+            Arranque::Desde(t) => Some(t.elapsed().as_millis() as u64).filter(|ms| *ms < arranque::DURA),
+            _ => None,
+        };
+        if pix.is_some() {
+            self.a_medias = ms.is_some();
+        }
         let App { view, help, items, matches, sel, top, query, opts, cursor_on, mon_w, .. } = self;
         let st = State {
             items,
@@ -117,6 +139,7 @@ impl App {
             cursor_on: *cursor_on,
             lines: opts.lines,
             help,
+            arranque: ms,
         };
         view.layout(&st, *mon_w, pix, s)
     }
@@ -201,6 +224,7 @@ impl App {
     }
 
     fn key(&mut self, ev: KeyEvent) {
+        self.completar();
         if self.help.open {
             self.help.sym(ev.keysym);
             return self.refresh();
@@ -282,10 +306,18 @@ impl App {
         self.draw();
     }
 
+    /// Hay prisa (una tecla, el mouse): el menú completo de una vez.
+    fn completar(&mut self) {
+        self.arranque = Arranque::Listo;
+    }
+
     fn draw(&mut self) {
         let (Some(layer), true) = (self.layer.clone(), self.configured) else { return };
         let s = self.scale.max(1);
         let (w, h) = (self.size.0 as i32 * s, self.size.1 as i32 * s);
+        if matches!(self.arranque, Arranque::Falta) {
+            self.arranque = if self.view.tui() && arranque::toca() { Arranque::Desde(Instant::now()) } else { Arranque::Listo };
+        }
         let Some(mut pix) = Pixmap::new(w.max(1) as u32, h.max(1) as u32) else { return };
         self.laid = self.layout(Some(&mut pix), s as f32);
 
@@ -303,6 +335,10 @@ impl App {
         let surface = layer.wl_surface();
         surface.set_buffer_scale(s);
         surface.damage_buffer(0, 0, w, h);
+        if self.a_medias && !self.frame_pending {
+            surface.frame(&self.qh, FrameCallbackData(surface.clone()));
+            self.frame_pending = true;
+        }
         if buffer.attach_to(surface).is_ok() {
             layer.commit();
         }
@@ -378,6 +414,10 @@ pub fn run(items: Vec<Item>, order: Vec<f64>, opts: Opts) -> Result<Outcome, Str
         laid: Laid::default(),
         dirty: false,
         outcome: None,
+        qh: qh.clone(),
+        arranque: Arranque::Falta,
+        a_medias: false,
+        frame_pending: false,
     };
     app.filter();
 
@@ -448,7 +488,12 @@ impl CompositorHandler for App {
         }
     }
     fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
-    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
+        self.frame_pending = false;
+        if self.a_medias {
+            self.draw();
+        }
+    }
     fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
     fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
 }
@@ -560,6 +605,7 @@ impl PointerHandler for App {
                         && let Some(r) = r
                         && r != self.sel
                     {
+                        self.completar();
                         self.sel = r;
                         self.draw();
                     }
@@ -578,6 +624,7 @@ impl PointerHandler for App {
                 PointerEventKind::Axis { vertical, .. } => {
                     let d = pasos(&mut self.rueda, &vertical);
                     if d != 0 {
+                        self.completar();
                         self.move_sel(d as isize * self.cols() as isize);
                     }
                 }

@@ -14,6 +14,7 @@
 //!
 //! Con fotos (los wallpapers) es una cuadrícula de tarjetas con su nombre.
 
+use crate::arranque;
 use crate::rasi::{self, Theme};
 use crate::help;
 use crate::thumbs;
@@ -297,6 +298,11 @@ impl Tui {
             }
         }
 
+        if let Some(ms) = st.arranque {
+            arranque::cuadro(&mut buf, &self.look, ms);
+            iconos.retain(|(c, _)| arranque::llego((c.x, c.y), (w, h), ms));
+            fotos_a_pintar.retain(|(c, _)| arranque::llego((c.x, c.y), (w, h), ms));
+        }
         pintar(&mut self.painter, pix, &buf, &self.look, (cw * s, ch * s), s);
         for (c, name) in iconos {
             if let Some(icon) = self.icons.get(&name) {
@@ -378,9 +384,10 @@ fn pintar(painter: &mut Painter, pix: &mut Pixmap, buf: &Buffer, look: &Look, (c
                 tiras.push((x0, y, x - x0, bg));
                 continue;
             }
+            // lo que el arranque todavía no traza (letra del color del fondo), nada
             // el título va sobre el borde, donde el fondo solo llega a media
             // celda: con su propio fondo completo, si no se ve lo de atrás
-            if (y == 0 || y == a.height - 1) && !es_borde(x, y) && x > 0 && x < a.width - 1 {
+            if (y == 0 || y == a.height - 1) && !es_borde(x, y) && buf[(x, y)].fg != base && x > 0 && x < a.width - 1 {
                 tiras.push((x, y, 1, base));
             }
             // los recuadros van con el fondo (así quedan debajo de lo demás)

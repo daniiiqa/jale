@@ -45,6 +45,8 @@ pub struct State<'a> {
     pub lines: Option<usize>,
     /// con F1: las teclas en vez de la lista
     pub help: &'a crate::help::Help,
+    /// lo que lleva de abierto, mientras se dibuja el arranque
+    pub arranque: Option<u64>,
 }
 
 /// Lo que quedó después de dibujar: tamaño, dónde cayó cada renglón (px
